@@ -20,3 +20,10 @@ build/
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Documentation
+docs/
+
+# Database backups
+backups/
+*.dump
