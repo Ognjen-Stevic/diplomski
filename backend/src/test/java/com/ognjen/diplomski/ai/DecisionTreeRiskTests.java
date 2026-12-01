@@ -82,6 +82,37 @@ class DecisionTreeRiskTests {
   }
 
   @Test
+  void completeTreeProjectionPreservesEveryPredictionAndIsBounded() {
+    var candidate = DecisionTreeModel.train(fixture(), Instant.parse("2026-01-01T00:00:00Z"));
+    var projection = DecisionTreeModel.project(candidate.tree(), 256, 32);
+    assertEquals(0, projection.rootId());
+    assertEquals(projection.nodeCount(), projection.nodes().size());
+    assertTrue(projection.nodeCount() <= 256);
+    assertTrue(projection.maxDepth() <= 32);
+    Map<Integer, DecisionTreeModel.TreeNode> nodes = projection.nodes().stream()
+        .collect(java.util.stream.Collectors.toMap(DecisionTreeModel.TreeNode::id, node -> node));
+    for (int label = 0; label < 3; label++) {
+      Features features = features(label);
+      int nodeId = projection.rootId();
+      while (true) {
+        var node = nodes.get(nodeId);
+        assertNotNull(node);
+        if ("LEAF".equals(node.type())) {
+          assertEquals(DecisionTreeModel.predict(candidate.tree(), features), node.prediction());
+          assertEquals(Level.values()[node.prediction()].name(), node.predictionLabel());
+          break;
+        }
+        int feature = List.of(Features.NAMES).indexOf(node.feature());
+        assertTrue(feature >= 0);
+        nodeId = features.vector()[feature] <= node.threshold()
+            ? node.trueChildId() : node.falseChildId();
+      }
+    }
+    assertThrows(IllegalStateException.class,
+        () -> DecisionTreeModel.project(candidate.tree(), 1, 32));
+  }
+
+  @Test
   void immatureOrInsufficientDataCannotTrain() {
     assertThrows(
         IllegalStateException.class, () -> DecisionTreeModel.train(List.of(), Instant.now()));

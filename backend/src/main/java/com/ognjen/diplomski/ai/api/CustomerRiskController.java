@@ -63,6 +63,15 @@ public class CustomerRiskController {
     return service.detail(user, id);
   }
 
+  @GetMapping("/customers/{id}/risk/history")
+  public RiskHistoryPage history(
+      @AuthenticationPrincipal AppUserPrincipal user,
+      @PathVariable long id,
+      @RequestParam(defaultValue = "0") @Min(0) int page,
+      @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+    return service.history(user, id, page, size);
+  }
+
   @GetMapping("/customers/{id}/activities")
   public List<ActivityItem> activities(
       @AuthenticationPrincipal AppUserPrincipal user, @PathVariable long id) {

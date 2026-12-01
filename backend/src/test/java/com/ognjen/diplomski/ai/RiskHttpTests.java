@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -66,6 +67,10 @@ class RiskHttpTests {
     mvc.perform(get("/api/ai/summary")).andExpect(status().isUnauthorized());
     mvc.perform(get("/api/ai/summary").header("Authorization", token("BOOKKEEPER")))
         .andExpect(status().isForbidden());
+    mvc.perform(
+            get("/api/ai/customers/7/risk/history")
+                .header("Authorization", token("BOOKKEEPER")))
+        .andExpect(status().isForbidden());
     verifyNoInteractions(db);
   }
 
@@ -92,17 +97,17 @@ class RiskHttpTests {
     }
     String ceo = token("CEO");
     mvc.perform(post("/api/ai/admin/train").header("Authorization", ceo))
-        .andExpect(status().isNotFound());
+        .andExpect(status().isForbidden());
     mvc.perform(post("/api/ai/admin/refresh").header("Authorization", ceo))
-        .andExpect(status().isNotFound());
+        .andExpect(status().isForbidden());
     mvc.perform(
             post("/api/ai/admin/models/" + UUID.randomUUID() + "/activate")
                 .header("Authorization", ceo))
-        .andExpect(status().isNotFound());
+        .andExpect(status().isForbidden());
     mvc.perform(get("/api/ai/admin/models").header("Authorization", ceo))
-        .andExpect(status().isNotFound());
+        .andExpect(status().isForbidden());
     mvc.perform(get("/api/ai/admin/monitoring").header("Authorization", ceo))
-        .andExpect(status().isNotFound());
+        .andExpect(status().isForbidden());
   }
 
   @Test
@@ -146,6 +151,14 @@ class RiskHttpTests {
         .andExpect(content().json("[]"));
     mvc.perform(get("/api/ai/customers/99/risk").header("Authorization", token("SALES_REP")))
         .andExpect(status().isNotFound());
+    mvc.perform(
+            get("/api/ai/customers/99/risk/history")
+                .header("Authorization", token("SALES_REP")))
+        .andExpect(status().isNotFound());
+    mvc.perform(
+            get("/api/ai/customers/99/risk/history?size=101")
+                .header("Authorization", token("CEO")))
+        .andExpect(status().isBadRequest());
     mvc.perform(get("/api/ai/customers/risks?size=1000").header("Authorization", token("CEO")))
         .andExpect(status().isBadRequest());
   }
@@ -160,8 +173,49 @@ class RiskHttpTests {
         .andExpect(jsonPath("$.size").value(20));
     verify(db)
         .queryForObject(
-            contains("coalesce(a.level,'INSUFFICIENT_DATA')=?"),
+            contains("a.level=? and a.status='ASSESSED'"),
             eq(Long.class),
             any(Object[].class));
+  }
+
+  @Test
+  void batchLoadsAssessmentAndModelMetadataInOneScopedQuery() throws Exception {
+    when(db.queryForObject("select to_regclass('ai_model') is not null", Boolean.class))
+        .thenReturn(true);
+
+    mvc.perform(
+            post("/api/ai/customers/risks/batch")
+                .header("Authorization", token("CEO"))
+                .contentType("application/json")
+                .content("[1,2,3]"))
+        .andExpect(status().isOk());
+
+    verify(db, times(1))
+        .query(
+            contains("assessed_model.model_version"),
+            any(RowMapper.class),
+            any(Object[].class));
+  }
+
+  @Test
+  void assessmentHistoryUsesCompanyTeamAndOwnerScopes() throws Exception {
+    when(db.queryForObject("select to_regclass('ai_model') is not null", Boolean.class))
+        .thenReturn(true);
+
+    mvc.perform(get("/api/ai/customers/7/risk/history").header("Authorization", token("CEO")))
+        .andExpect(status().isNotFound());
+    mvc.perform(get("/api/ai/customers/7/risk/history").header("Authorization", token("MANAGER")))
+        .andExpect(status().isNotFound());
+    mvc.perform(
+            get("/api/ai/customers/7/risk/history")
+                .header("Authorization", token("SALES_REP")))
+        .andExpect(status().isNotFound());
+
+    verify(db)
+        .queryForObject(contains("and (true)"), any(RowMapper.class), any(Object[].class));
+    verify(db)
+        .queryForObject(contains("u.manager_id=?"), any(RowMapper.class), any(Object[].class));
+    verify(db)
+        .queryForObject(contains("c.sales_rep_id=?"), any(RowMapper.class), any(Object[].class));
   }
 }

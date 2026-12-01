@@ -1,5 +1,4 @@
 -- Durable autonomous AI lifecycle: outbox, jobs, fingerprints, leases and monitoring state.
-BEGIN;
 
 CREATE TABLE ai_outbox_event (
   id bigserial PRIMARY KEY,
@@ -83,4 +82,3 @@ CREATE TABLE ai_system_state (
 INSERT INTO ai_system_state(singleton) VALUES (true) ON CONFLICT DO NOTHING;
 
 INSERT INTO ai_schema_migration(version) VALUES (4) ON CONFLICT DO NOTHING;
-COMMIT;

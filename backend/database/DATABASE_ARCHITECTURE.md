@@ -835,9 +835,9 @@ SQL/JPQL agregacije se izvršavaju u PostgreSQL-u, a servis mapira projekcije u 
 
 Aktivna PostgreSQL baza je operativni izvor istine. `database/schema.sql` je schema-only snapshot za dokumentovanje i kreiranje nove prazne baze. Menjanje snapshot-a ne menja aktivnu bazu.
 
-### 9.2. Zašto nema automatskih migracija
+### 9.2. Automatske verzionisane migracije
 
-Projekat nema aktivan Flyway/Liquibase runtime i eksplicitno koristi `spring.sql.init.mode=never`. Time se izbegava nenamerna promena autoritativne lokalne baze pri startu, ali se odgovornost prebacuje na strogo kontrolisan ručni postupak.
+Projekat koristi Flyway za verzionisane runtime migracije. `spring.sql.init.mode=never` i dalje isključuje osnovni Spring `schema.sql` mehanizam, dok Flyway validira i primenjuje zapakovane `db/migration` skripte pre Hibernate validacije i AI servisa. Stari `ai_schema_migration` registar koristi se samo jednom za bezbedan baseline postojećih instalacija; zatim je `flyway_schema_history` autoritativni registar. Legacy `V008` menja podatke proizvoda i nije deo automatskog AI startup toka.
 
 ### 9.3. Bezbedna rezervna kopija
 
@@ -896,7 +896,7 @@ Za performanse koristiti `EXPLAIN (ANALYZE, BUFFERS)` samo u bezbednom lokalnom/
 
 | Prioritet | Nalaz | Zašto je važan | Preporuka |
 |---|---|---|---|
-| visok | Migracije su ručne i nema centralnog automatskog migration mehanizma. | Istorijski je već postojao drift CHECK statusa; neprimenjena skripta može ostaviti Java kod i DB neusaglašene. | Voditi jedinstven registar primenjenih verzija za celu šemu ili planski uvesti kontrolisan migration alat tek posle verifikovanog backup-a. |
+| nizak | Legacy SQL skripte van Flyway istorije i dalje zahtevaju jasno razgraničenje. | Mešanje ručnog izvršavanja i Flyway migracija može izazvati drift. | Sve buduće runtime promene dodavati kao nove nepromenljive Flyway verzije; legacy V008 zadržati kao eksplicitno ručnu korekciju podataka. |
 | srednji | `ai_risk_history.level`, `ai_risk_assessment.status` i `previous_level` nemaju isti nivo CHECK zaštite kao `ai_risk_assessment.level`. | Ručni ili defektan upis može uneti vrednost koju Java ne očekuje. | Dokumentovati dozvoljene vrednosti i, nakon audita postojećih redova, razmotriti CHECK migraciju. |
 | srednji | `metrics`, `features`, `explanation`, `class_distribution` i konfiguracija čuvaju se kao `text`. | Baza ne proverava JSON strukturu i ne može efikasno indeksirati sadržaj. | Zadržati ako su podaci opaque artefakti; pre prelaska na `jsonb` dokazati potrebu i kompatibilnost codec-a. |
 | srednji | Goods request i advertising distribution mesečni pregledi vraćaju nepaginirane liste. | Rast istorije povećava memoriju, vreme SQL-a i veličinu odgovora. | Meriti realne volumene; uvesti DB paginaciju kada podaci pređu praktičan prag. |

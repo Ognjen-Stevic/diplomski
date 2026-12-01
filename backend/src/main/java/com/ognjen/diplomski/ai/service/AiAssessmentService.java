@@ -4,6 +4,7 @@ import static com.ognjen.diplomski.ai.domain.RiskTypes.*;
 
 import com.ognjen.diplomski.ai.audit.AiAuditLogger;
 import com.ognjen.diplomski.ai.domain.CustomerFeatures;
+import com.ognjen.diplomski.ai.domain.AiEffectiveConfiguration;
 import com.ognjen.diplomski.ai.lifecycle.model.AiModelService;
 import com.ognjen.diplomski.ai.model.DecisionTreeModel;
 import com.ognjen.diplomski.ai.persistence.RiskStore;
@@ -11,6 +12,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -20,6 +22,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class AiAssessmentService {
   public record BatchResult(long attempted, long succeeded, long failed) {}
+  @FunctionalInterface
+  public interface ProgressListener {
+    void update(long attempted, long succeeded, long failed);
+  }
 
   private record Work(
       long customerId, long generation, int attempts, boolean snapshot, String source) {}
@@ -28,7 +34,11 @@ public class AiAssessmentService {
       long customerId, Instant customerSince, String previousLevel, List<Order> orders) {}
 
   private record PreparedBatch(
-      Map<Long, AssessmentInput> inputs, AiModelService.Availability availability) {}
+      Map<Long, AssessmentInput> inputs, AiModelService.Availability availability,
+      AiEffectiveConfiguration configuration) {}
+  private static final class ActiveModelChangedException extends RuntimeException {
+    ActiveModelChangedException(String message) { super(message); }
+  }
 
   private final RiskStore store;
   private final AiModelService models;
@@ -36,20 +46,37 @@ public class AiAssessmentService {
   private final AiOperationalStatusService health;
   private final AiAuditLogger audit;
   private final int maxRetries;
+  private final AiSettingService settings;
   private final ThreadLocal<PreparedBatch> preparedBatch = new ThreadLocal<>();
 
+  @Autowired
   public AiAssessmentService(
       RiskStore store,
       AiModelService models,
       ObjectProvider<PlatformTransactionManager> transactionManagers,
       AiOperationalStatusService health,
       AiAuditLogger audit,
+      AiSettingService settings,
       @Value("${ai.lifecycle.max-retries:3}") int maxRetries) {
     this.store = store;
     this.models = models;
     this.transactionManagers = transactionManagers;
     this.health = health;
     this.audit = audit;
+    this.settings = settings;
+    this.maxRetries = maxRetries;
+  }
+
+  public AiAssessmentService(
+      RiskStore store, AiModelService models,
+      ObjectProvider<PlatformTransactionManager> transactionManagers,
+      AiOperationalStatusService health, AiAuditLogger audit, int maxRetries) {
+    this.store = store;
+    this.models = models;
+    this.transactionManagers = transactionManagers;
+    this.health = health;
+    this.audit = audit;
+    this.settings = null;
     this.maxRetries = maxRetries;
   }
 
@@ -67,6 +94,7 @@ public class AiAssessmentService {
     refreshCustomer(
         input,
         prepared == null ? models.availability() : prepared.availability(),
+        prepared == null ? configuration() : prepared.configuration(),
         at,
         snapshot,
         trigger);
@@ -75,6 +103,7 @@ public class AiAssessmentService {
   private void refreshCustomer(
       AssessmentInput input,
       AiModelService.Availability availability,
+      AiEffectiveConfiguration configuration,
       Instant at,
       boolean snapshot,
       String trigger)
@@ -83,13 +112,15 @@ public class AiAssessmentService {
     long customerId = input.customerId();
     var active = availability.active();
     Features features = CustomerFeatures.extract(at, input.customerSince(), input.orders());
+    boolean sufficient = features.sufficient(configuration.minimumRelationshipDays(),
+        configuration.minimumOrders90Days());
     DecisionTreeModel.PredictionTrace trace =
-        features.sufficient() && active != null
+        sufficient && active != null
             ? DecisionTreeModel.trace(active.tree(), features)
             : null;
     Level level = trace == null ? Level.INSUFFICIENT_DATA : Level.values()[trace.prediction()];
     String assessmentStatus =
-        !features.sufficient()
+        !sufficient
             ? "INSUFFICIENT_DATA"
             : active == null ? "MODEL_UNAVAILABLE" : "ASSESSED";
     List<String> explanation =
@@ -99,6 +130,12 @@ public class AiAssessmentService {
     UUID version = active == null ? null : active.version();
     new TransactionTemplate(transactionManagers.getObject()).executeWithoutResult(
         tx -> {
+          store.db().execute("lock table ai_model in share mode");
+          UUID currentModel = store.db().query(
+              "select version from ai_model where active=true",
+              rows -> rows.next() ? (UUID) rows.getObject(1) : null);
+          if (!Objects.equals(currentModel, availability.registeredVersion()))
+            throw new ActiveModelChangedException("Aktivni model je promenjen tokom osvežavanja procena.");
           if (snapshot)
             store
                 .db()
@@ -161,19 +198,32 @@ public class AiAssessmentService {
   }
 
   public BatchResult refreshAll(Instant at, boolean snapshots, String source) {
+    return refreshAll(at, snapshots, source, null, (attempted, succeeded, failed) -> {});
+  }
+
+  public BatchResult refreshAll(
+      Instant at,
+      boolean snapshots,
+      String source,
+      UUID requiredModel,
+      ProgressListener progress) {
+    AiEffectiveConfiguration configuration = configuration();
     long attempted = 0, succeeded = 0, failed = 0, after = 0;
     while (true) {
       var ids =
           store
               .db()
-              .queryForList("select id from customer where id>? order by id limit 500", after);
+              .queryForList("select id from customer where id>? order by id limit ?", after,
+                  configuration.assessmentRefreshBatchSize());
       if (ids.isEmpty()) break;
       List<Long> customerIds = ids.stream()
           .map(row -> ((Number) row.get("id")).longValue())
           .toList();
       Map<Long, AssessmentInput> inputs = loadInputs(customerIds);
       AiModelService.Availability availability = models.availability();
-      preparedBatch.set(new PreparedBatch(inputs, availability));
+      if (requiredModel != null && !Objects.equals(requiredModel, availability.registeredVersion()))
+        throw new ActiveModelChangedException("Aktivni model je promenjen pre završetka osvežavanja procena.");
+      preparedBatch.set(new PreparedBatch(inputs, availability, configuration));
       try {
         for (var row : ids) {
           long id = ((Number) row.get("id")).longValue();
@@ -183,6 +233,7 @@ public class AiAssessmentService {
             resolveRecoveredWork(id);
             succeeded++;
           } catch (Exception error) {
+            if (error instanceof ActiveModelChangedException changed) throw changed;
             failed++;
             enqueue(id, null, source, snapshots);
             health.fail(
@@ -190,6 +241,7 @@ public class AiAssessmentService {
                 "ASSESSMENT_REFRESH_FAILED: " + safeMessage(error));
           }
           after = id;
+          progress.update(attempted, succeeded, failed);
         }
       } finally {
         preparedBatch.remove();
@@ -210,15 +262,26 @@ public class AiAssessmentService {
 
   /** Runs the daily point-in-time maintenance as a durable, observable job. */
   public void maintainDailySnapshots(Instant at) {
+    maintainDailySnapshots(at, null);
+  }
+
+  /**
+   * Runs one durable daily slot. A schedule key makes normal execution and startup recovery
+   * converge safely when multiple application instances observe the same missed slot.
+   */
+  public void maintainDailySnapshots(Instant at, String scheduleKey) {
     long started = System.nanoTime();
     UUID jobId = UUID.randomUUID();
-    store
+    int claimed = store
         .db()
         .update(
-            "insert into ai_job_execution(id,job_type,status,owner_id) values (?,?,'RUNNING',?)",
+            "insert into ai_job_execution(id,job_type,status,owner_id,schedule_key,trigger_type)"
+                + " values (?,?,'RUNNING',?,?,'AUTOMATIC') on conflict do nothing",
             jobId,
             "SNAPSHOT",
-            jobId);
+            jobId,
+            scheduleKey);
+    if (claimed == 0) return;
     try {
       BatchResult result = refreshAll(at, true, "DAILY_SNAPSHOT");
       store
@@ -273,6 +336,7 @@ public class AiAssessmentService {
   }
 
   public BatchResult refreshStale(Instant at) {
+    AiEffectiveConfiguration configuration = configuration();
     var availability = models.availability();
     String condition =
         availability.usable()
@@ -287,21 +351,21 @@ public class AiAssessmentService {
                     "select c.id from customer c left join ai_risk_assessment a on"
                         + " a.customer_id=c.id where "
                         + condition
-                        + " order by c.id limit 500",
-                    availability.active().version())
+                        + " order by c.id limit ?",
+                    availability.active().version(), configuration.assessmentRefreshBatchSize())
             : store
                 .db()
                 .queryForList(
                     "select c.id from customer c left join ai_risk_assessment a on"
                         + " a.customer_id=c.id where "
                         + condition
-                        + " order by c.id limit 500");
+                        + " order by c.id limit ?", configuration.assessmentRefreshBatchSize());
     long succeeded = 0, failed = 0;
     List<Long> customerIds = ids.stream()
         .map(row -> ((Number) row.get("id")).longValue())
         .toList();
     Map<Long, AssessmentInput> inputs = loadInputs(customerIds);
-    preparedBatch.set(new PreparedBatch(inputs, availability));
+    preparedBatch.set(new PreparedBatch(inputs, availability, configuration));
     try {
       for (var row : ids) {
         long customerId = ((Number) row.get("id")).longValue();
@@ -353,13 +417,14 @@ public class AiAssessmentService {
   }
 
   public BatchResult processPending(Instant at, int limit) {
+    AiEffectiveConfiguration configuration = configuration();
     List<Work> work = claim(limit);
     if (work.isEmpty()) return new BatchResult(0, 0, 0);
     Map<Long, AssessmentInput> inputs = loadInputs(
         work.stream().map(Work::customerId).distinct().toList());
     AiModelService.Availability availability = models.availability();
     long succeeded = 0, failed = 0;
-    preparedBatch.set(new PreparedBatch(inputs, availability));
+    preparedBatch.set(new PreparedBatch(inputs, availability, configuration));
     try {
       for (Work item : work) {
         try {
@@ -392,7 +457,8 @@ public class AiAssessmentService {
         } catch (Exception error) {
           failed++;
         int attempts = item.attempts() + 1;
-        boolean terminal = attempts >= maxRetries;
+        int maximumAttempts = configuration.maximumAttempts();
+        boolean terminal = attempts >= maximumAttempts;
         int backoffMinutes = Math.min(60, 5 * attempts);
         int recorded =
             store
@@ -425,7 +491,7 @@ public class AiAssessmentService {
             error,
             Map.of(
                 "attempt", attempts,
-                "maxAttempts", maxRetries,
+                "maxAttempts", maximumAttempts,
                 "backoffMinutes", backoffMinutes,
                 "trigger", item.source()));
         }
@@ -474,6 +540,16 @@ public class AiAssessmentService {
               }
               return result;
             });
+  }
+
+  private AiEffectiveConfiguration configuration() {
+    if (settings != null) return settings.snapshot();
+    return new AiEffectiveConfiguration(Instant.now(), 50_000, 500_000,
+        java.time.Duration.ofDays(365), 150, 90, 30, 10, 0.7, 60, 0.02, 0.4,
+        0.02, 0.05, "GINI", 5, 16, 10, 90, 3, java.time.Duration.ofHours(36),
+        100, 500, maxRetries, java.time.Duration.ofHours(1), "0 15 2 * * *",
+        "0 0 3 * * SUN", java.time.ZoneId.of("Europe/Belgrade"),
+        java.time.Duration.ofMinutes(1), false, false, false, Map.of());
   }
 
   private void resolveRecoveredWork(long customerId) {

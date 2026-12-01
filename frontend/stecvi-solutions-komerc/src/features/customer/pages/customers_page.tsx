@@ -35,6 +35,7 @@ export default function CustomersPage() {
     const linked = useSessionRequest(`customer-link:${linkedId}`, loadLinked, Number.isInteger(linkedId) && linkedId > 0 && hasPermission(PERMISSIONS.CUSTOMERS_READ));
     const customers = query.data?.content ?? [];
     const risks = useRiskBatch(customers.map(customer => customer.id));
+    const risksByCustomer = new Map(risks.data?.map(item => [item.customerId, item]) ?? []);
     const totalPages = query.data?.totalPages ?? 0;
     const { loading, error } = query;
     const [selection, setSelection] = useState<{ context: object; customer: Customer } | null>(null);
@@ -72,15 +73,18 @@ export default function CustomersPage() {
                         <div className="mt-8"><NoUserFound /></div>
                     ) : (
                         <div className="mt-8 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-                            {customers.map((customer) => (
-                                <div key={customer.id} className="flex h-full flex-col gap-2 [&>span]:self-start"><RiskBadge level={risks.data?.find(a=>a.customerId===customer.id)?.level ?? "INSUFFICIENT_DATA"}/><CustomerCard
+                            {customers.map((customer) => {
+                                const riskAssessment = risksByCustomer.get(customer.id);
+                                return (
+                                <div key={customer.id} className="flex h-full flex-col gap-2 [&>span]:self-start"><RiskBadge level={riskAssessment?.level ?? "INSUFFICIENT_DATA"} status={riskAssessment?.status} modelVersion={riskAssessment?.modelVersion} modelProvenance={riskAssessment?.modelProvenance} assessedAt={riskAssessment?.assessedAt} staleReasons={riskAssessment?.staleReasons}/><CustomerCard
                                     customer={customer}
                                     onOpen={() => setSelectedCustomer(customer)}
                                     onOrder={() => navigate(`${APP_ROUTES.newRequisition}?customerId=${customer.id}`)}
                                     onRequisitionHistory={() => navigate(APP_ROUTES.customerRequisitions(customer.id))}
                                     onChangeSalesRep={() => setSelectedCustomer(customer)}
                                 /></div>
-                            ))}
+                                );
+                            })}
                         </div>
                     )}
                     <Pagination currentPage={page} totalPages={totalPages} onChange={(nextPage) => {

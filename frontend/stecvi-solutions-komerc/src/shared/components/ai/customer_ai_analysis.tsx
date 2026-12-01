@@ -4,7 +4,9 @@ import { useSessionRequest } from "../../hooks/use_session_request";
 import { useAuth } from "../../../features/auth/hooks/useAuth";
 import { featureLabels } from "../../../features/ai/constants/risk_labels";
 import { riskApi } from "../../../features/ai/apis/risk_api";
+import { CustomerAiHistory } from "./customer_ai_history";
 import { RiskBadge } from "./risk_badge";
+import { provenanceLabels, staleReasonLabels } from "./risk_metadata_labels";
 
 export function CustomerAiAnalysis({ customerId }: { customerId: number }) {
   return (
@@ -65,20 +67,36 @@ function CustomerAiContent({ customerId }: { customerId: number }) {
       {query.error && <p role="alert">{query.error} <button onClick={query.reload}>Pokušaj ponovo</button></p>}
       {assessment && activities && (
         <>
-          <RiskBadge level={assessment.level} />
+          <RiskBadge
+            level={assessment.level}
+            status={assessment.status}
+            modelVersion={assessment.modelVersion}
+            modelProvenance={assessment.modelProvenance}
+            assessedAt={assessment.assessedAt}
+            staleReasons={assessment.staleReasons}
+          />
           {assessment.status === "MODEL_UNAVAILABLE" && (
             <p role="alert" className="my-3 rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
               AI model trenutno nije dostupan. Podaci kupca se i dalje prikupljaju, a procena će
               biti osvežena kada odgovarajući model bude dostupan.
             </p>
           )}
-          <p>
-            Procena:{" "}
-            {assessment.at
-              ? new Date(assessment.at).toLocaleString("sr-Latn-RS")
-              : "Još nije izvršena"}
-          </p>
-          {assessment.stale && <p>Procena zahteva osvežavanje.</p>}
+          <dl className="my-3 grid gap-2 text-sm sm:grid-cols-2">
+            <div><dt className="text-graphite/60">Model procene</dt><dd className="font-semibold">{assessment.modelVersion ?? "Podatak nije dostupan"}</dd></div>
+            <div><dt className="text-graphite/60">Vreme procene</dt><dd className="font-semibold">{assessment.assessedAt ? new Date(assessment.assessedAt).toLocaleString("sr-Latn-RS") : "Još nije izvršena"}</dd></div>
+            <div><dt className="text-graphite/60">Poreklo modela</dt><dd className="font-semibold">{assessment.modelProvenance ? provenanceLabels[assessment.modelProvenance] : "Podatak nije dostupan"}</dd></div>
+          </dl>
+          {assessment.modelProvenance === "SYNTHETIC_DEMO" && <p role="note" className="my-3 rounded-xl bg-amber-50 px-4 py-3 text-amber-900">Ova procena je napravljena demonstracionim modelom.</p>}
+          {assessment.modelProvenance === "UNVERIFIED" && <p role="note" className="my-3 rounded-xl bg-amber-50 px-4 py-3 text-amber-900">Poreklo modela ove procene nije potvrđeno.</p>}
+          {assessment.modelProvenance === "PRODUCTION" && <p className="text-xs text-graphite/60">Oznaka produkcionog modela ne garantuje tačnost pojedinačne procene.</p>}
+          {assessment.stale && (
+            <div className="my-3 rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
+              <p className="font-semibold">Procena zahteva osvežavanje.</p>
+              <ul className="mt-1 list-disc pl-5">
+                {assessment.staleReasons.map((reason) => <li key={reason}>{staleReasonLabels[reason]}</li>)}
+              </ul>
+            </div>
+          )}
           {assessment.features && (
             <div className="my-4 overflow-hidden rounded-lg border border-dust-grey">
               <table className="w-full text-left text-sm">
@@ -136,6 +154,7 @@ function CustomerAiContent({ customerId }: { customerId: number }) {
               </button>
             </form>
           )}
+          <CustomerAiHistory customerId={customerId} />
         </>
       )}
       {failure?.context === query.context && <p role="alert">{failure.text}</p>}

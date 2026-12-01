@@ -15,6 +15,13 @@ public final class RiskTypes {
     INSUFFICIENT_DATA
   }
 
+  public enum StaleReason {
+    OLDER_THAN_TWO_DAYS,
+    PREVIOUS_MODEL,
+    MISSING_ASSESSMENT,
+    ASSESSMENT_UNAVAILABLE
+  }
+
   public record Order(long customerId, Instant createdAt, Instant observedAt, double liters) {}
 
   public record Features(
@@ -51,7 +58,13 @@ public final class RiskTypes {
     }
 
     public boolean sufficient() {
-      return relationshipDays >= 90 && orders90 >= 3 && liters60 > 0;
+      return sufficient(90, 3);
+    }
+
+    public boolean sufficient(int minimumRelationshipDays, int minimumOrders90Days) {
+      return relationshipDays >= minimumRelationshipDays
+          && orders90 >= minimumOrders90Days
+          && liters60 > 0;
     }
   }
 
@@ -84,19 +97,51 @@ public final class RiskTypes {
       Features features,
       List<String> factors,
       String recommendation,
-      boolean stale) {}
+      boolean stale,
+      List<StaleReason> staleReasons,
+      UUID modelId,
+      String modelVersion,
+      String modelProvenance,
+      Instant assessedAt) {}
 
   public record RiskListItem(
       long customerId,
       String customerName,
       Level level,
+      String status,
       Instant at,
       String recommendation,
-      boolean stale) {}
+      boolean stale,
+      List<StaleReason> staleReasons,
+      UUID modelId,
+      String modelVersion,
+      String modelProvenance,
+      Instant assessedAt) {}
 
-  public record RiskBatchItem(long customerId, Level level) {}
+  public record RiskBatchItem(
+      long customerId,
+      Level level,
+      String status,
+      boolean stale,
+      List<StaleReason> staleReasons,
+      UUID modelId,
+      String modelVersion,
+      String modelProvenance,
+      Instant assessedAt) {}
 
   public record RiskPage(List<RiskListItem> content, long total, int page, int size) {}
+
+  public record RiskHistoryItem(
+      Instant at,
+      Instant assessedAt,
+      Level level,
+      UUID modelId,
+      String modelVersion,
+      String modelProvenance,
+      boolean modelChanged) {}
+
+  public record RiskHistoryPage(
+      List<RiskHistoryItem> content, long total, int page, int size) {}
 
   public record Summary(
       long total,

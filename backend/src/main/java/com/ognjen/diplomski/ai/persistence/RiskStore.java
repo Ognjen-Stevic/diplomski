@@ -3,8 +3,11 @@ package com.ognjen.diplomski.ai.persistence;
 import static com.ognjen.diplomski.ai.domain.RiskTypes.*;
 
 import com.ognjen.diplomski.security.AppUserPrincipal;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.*;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -13,6 +16,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /** AI-owned persistence only; existing customer visibility comes from the shared policy. */
 @Repository
+@DependsOnDatabaseInitialization
 public class RiskStore {
   private final ObjectProvider<JdbcTemplate> provider;
   private final ObjectMapper mapper;
@@ -56,7 +60,9 @@ public class RiskStore {
 
   private static final String FROM =
       " from customer c join app_user u on u.id=c.sales_rep_id left join ai_risk_assessment a on"
-          + " a.customer_id=c.id left join ai_model current_model on current_model.active=true ";
+          + " a.customer_id=c.id left join ai_model assessed_model on"
+          + " assessed_model.version=a.model_version left join ai_model current_model on"
+          + " current_model.active=true ";
 
   public RiskPage list(
       AppUserPrincipal user,
@@ -70,8 +76,12 @@ public class RiskStore {
     String where = scope.where();
     var args = new ArrayList<>(scope.args());
     if (risk != null) {
-      where += " and coalesce(a.level,'INSUFFICIENT_DATA')=?";
-      args.add(risk.name());
+      if (risk == Level.INSUFFICIENT_DATA)
+        where += " and (a.status='INSUFFICIENT_DATA' or a.status is null)";
+      else {
+        where += " and a.level=? and a.status='ASSESSED'";
+        args.add(risk.name());
+      }
     }
     Long count =
         db().queryForObject(
@@ -80,8 +90,9 @@ public class RiskStore {
     args.add((long) page * size);
     var content =
         db().query(
-                "select c.id,c.object_name,a.level,a.at,a.model_version,current_model.version as"
-                    + " active_version"
+                "select c.id,c.object_name,a.level,a.at,a.status,a.model_version as model_id,"
+                    + " assessed_model.model_version,assessed_model.provenance as model_provenance,"
+                    + " current_model.version as active_version"
                     + FROM
                     + "where "
                     + where
@@ -101,7 +112,9 @@ public class RiskStore {
     var args = new ArrayList<>(scope.args());
     args.addAll(ids);
     return db().query(
-            "select c.id,a.level"
+            "select c.id,a.level,a.at,a.status,a.model_version as model_id,"
+                + " assessed_model.model_version,assessed_model.provenance as model_provenance,"
+                + " current_model.version as active_version"
                 + FROM
                 + "where "
                 + scope.where()
@@ -118,8 +131,9 @@ public class RiskStore {
     args.add(id);
     return db()
         .query(
-            "select a.level,a.at,a.status,a.model_version,a.features,a.explanation,current_model.version as"
-                + " active_version"
+            "select a.level,a.at,a.status,a.model_version as model_id,a.features,a.explanation,"
+                + " assessed_model.model_version,assessed_model.provenance as model_provenance,"
+                + " current_model.version as active_version"
                 + FROM
                 + "where "
                 + scope.where()
@@ -131,18 +145,59 @@ public class RiskStore {
         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found"));
   }
 
+  public RiskHistoryPage history(AppUserPrincipal user, long id, int page, int size) {
+    var scope = scopes.create(user, null, null, null);
+    var countArgs = new ArrayList<>(scope.args());
+    countArgs.add(id);
+    var count =
+        db().queryForObject(
+            "select max(c.id) as customer_id,count(h.at) as total from customer c join app_user u"
+                + " on u.id=c.sales_rep_id left join ai_risk_history h on h.customer_id=c.id where "
+                + scope.where()
+                + " and c.id=?",
+            (result, row) ->
+                new HistoryCount(result.getObject("customer_id") != null, result.getLong("total")),
+            countArgs.toArray());
+    if (count == null || !count.customerVisible())
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found");
+
+    var contentArgs = new ArrayList<>(scope.args());
+    contentArgs.add(id);
+    contentArgs.add(size);
+    contentArgs.add((long) page * size);
+    var content =
+        db().query(
+            "with scoped_history as (select h.at,h.level,h.model_version as model_id,case when"
+                + " row_number() over(order by h.at)=1 then false else lag(h.model_version)"
+                + " over(order by h.at) is distinct from h.model_version end as model_changed from"
+                + " customer c join app_user u on u.id=c.sales_rep_id join ai_risk_history h on"
+                + " h.customer_id=c.id where "
+                + scope.where()
+                + " and c.id=?) select history.at,history.level,history.model_id,model.model_version,"
+                + " model.provenance as model_provenance,history.model_changed from scoped_history"
+                + " history left join ai_model model on model.version=history.model_id order by"
+                + " history.at desc limit ? offset ?",
+            (result, row) -> assessments.history(result),
+            contentArgs.toArray());
+    return new RiskHistoryPage(content, count.total(), page, size);
+  }
+
+  private record HistoryCount(boolean customerVisible, long total) {}
+
   public Summary summary(AppUserPrincipal user, Long rep, Long manager) {
     var scope = scopes.create(user, rep, manager, null);
     var rows =
         db().queryForList(
-                "select coalesce(a.level,'INSUFFICIENT_DATA') level,count(*) n,sum(case when"
+                "select case when a.status='MODEL_UNAVAILABLE' then 'MODEL_UNAVAILABLE' else"
+                    + " coalesce(a.level,'INSUFFICIENT_DATA') end level,count(*) n,sum(case when"
                     + " (a.level='HIGH' and"
                     + " a.previous_level in ('LOW','MEDIUM')) or (a.level='MEDIUM' and"
                     + " a.previous_level='LOW') then 1 else 0 end) increased"
                     + FROM
                     + "where "
                     + scope.where()
-                    + " group by coalesce(a.level,'INSUFFICIENT_DATA')",
+                    + " group by case when a.status='MODEL_UNAVAILABLE' then 'MODEL_UNAVAILABLE'"
+                    + " else coalesce(a.level,'INSUFFICIENT_DATA') end",
                 scope.args().toArray());
     Map<String, Long> distribution = new LinkedHashMap<>();
     long total = 0, increased = 0;
@@ -164,7 +219,8 @@ public class RiskStore {
                         + " group by u.manager_id",
                     scope.args().toArray())
             : List.<Map<String, Object>>of();
-    long scored = total - distribution.getOrDefault("INSUFFICIENT_DATA", 0L);
+    long scored = total - distribution.getOrDefault("INSUFFICIENT_DATA", 0L)
+        - distribution.getOrDefault("MODEL_UNAVAILABLE", 0L);
     return new Summary(
         total,
         distribution,
@@ -185,6 +241,16 @@ public class RiskStore {
                     r.getDouble(4)),
             afterId,
             throughId);
+  }
+
+  public List<Order> orders(Instant from, Instant through, int limit) {
+    return db().query(
+        "select customer_id,created_at,observed_at,liters from ai_order_observation"
+            + " where created_at>=? and created_at<=? and observed_at<=?"
+            + " order by created_at,customer_id limit ?",
+        (r, n) -> new Order(r.getLong(1), r.getTimestamp(2).toInstant(),
+            r.getTimestamp(3).toInstant(), r.getDouble(4)),
+        Timestamp.from(from), Timestamp.from(through), Timestamp.from(through), limit);
   }
 
   public List<Order> orders(Collection<Long> customerIds) {

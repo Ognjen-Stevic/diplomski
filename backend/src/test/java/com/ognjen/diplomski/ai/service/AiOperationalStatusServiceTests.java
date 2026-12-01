@@ -40,7 +40,7 @@ class AiOperationalStatusServiceTests {
   void healthySchedulerModelAndProcessingReportRunning() {
     when(db.queryForMap(anyString())).thenReturn(state(null, null));
 
-    new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), true, 60_000).refresh();
+    new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), mock(AiIssueService.class), true, 60_000).refresh();
 
     verify(db).update(contains("operational_status"), eq("RUNNING"), isNull());
   }
@@ -50,7 +50,7 @@ class AiOperationalStatusServiceTests {
     when(db.queryForMap(anyString()))
         .thenReturn(state("ASSESSMENT_REFRESH_FAILED: customer 42", null));
 
-    new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), true, 60_000).refresh();
+    new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), mock(AiIssueService.class), true, 60_000).refresh();
 
     verify(db)
         .update(
@@ -60,15 +60,29 @@ class AiOperationalStatusServiceTests {
   }
 
   @Test
+  void failureRecordsPersistentOperationalIssue() {
+    when(db.queryForMap(anyString())).thenReturn(state(null, null));
+    var issues = mock(AiIssueService.class);
+    var health = new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), issues, true, 60_000);
+
+    health.fail(AiOperationalStatusService.Area.TRAINING, "TRAINING_FAILED");
+
+    verify(db).update(contains("training_error"), eq("TRAINING_FAILED"));
+    verify(issues).record("TRAINING", "TRAINING_FAILED");
+  }
+
+  @Test
   void confirmedAssessmentRecoveryReturnsToRunning() {
     when(db.queryForObject(contains("ai_assessment_work"), eq(Long.class))).thenReturn(0L);
     when(db.queryForMap(anyString())).thenReturn(state(null, null));
+    var issues = mock(AiIssueService.class);
     var health =
-        new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), true, 60_000);
+        new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), issues, true, 60_000);
 
     health.recover(AiOperationalStatusService.Area.ASSESSMENT);
 
     verify(db).update(contains("assessment_error=null"));
+    verify(issues).resolve("ASSESSMENT");
     verify(db).update(contains("operational_status"), eq("RUNNING"), isNull());
   }
 
@@ -77,7 +91,7 @@ class AiOperationalStatusServiceTests {
     when(db.queryForObject(contains("ai_assessment_work"), eq(Long.class))).thenReturn(0L);
     when(db.queryForMap(anyString())).thenReturn(state(null, "CAPTURE_DATABASE_FAILURE"));
     var health =
-        new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), true, 60_000);
+        new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), mock(AiIssueService.class), true, 60_000);
 
     health.recover(AiOperationalStatusService.Area.ASSESSMENT);
 
@@ -91,7 +105,7 @@ class AiOperationalStatusServiceTests {
   void skippedEligibilityAndRejectedCandidateHistoryDoNotDegradeCurrentHealth() {
     when(db.queryForMap(anyString())).thenReturn(state(null, null));
 
-    new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), true, 60_000).refresh();
+    new AiOperationalStatusService(store, models, mock(AiAuditLogger.class), mock(AiIssueService.class), true, 60_000).refresh();
 
     verify(db).update(contains("operational_status"), eq("RUNNING"), isNull());
   }

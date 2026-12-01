@@ -1,5 +1,4 @@
 -- Immutable readable model versions and authoritative future activation history.
-BEGIN;
 
 CREATE SEQUENCE ai_model_human_version_seq;
 ALTER TABLE ai_model ADD COLUMN model_version text;
@@ -47,4 +46,3 @@ CREATE INDEX ai_model_activation_timeline
 
 -- Existing activation times are unknown, so no historical events are fabricated.
 INSERT INTO ai_schema_migration(version) VALUES (7) ON CONFLICT DO NOTHING;
-COMMIT;

@@ -6,11 +6,14 @@ import com.ognjen.diplomski.ai.audit.AiAuditLogger;
 import com.ognjen.diplomski.ai.persistence.RiskStore;
 import com.ognjen.diplomski.ai.service.AiAssessmentService;
 import com.ognjen.diplomski.ai.service.AiOperationalStatusService;
+import com.ognjen.diplomski.ai.service.AiSettingService;
+import com.ognjen.diplomski.ai.domain.AiEffectiveConfiguration;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.*;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
@@ -26,23 +29,41 @@ public class AiCaptureService {
   private final AiOperationalStatusService health;
   private final AiAuditLogger audit;
   private final int maxRetries;
+  private final AiSettingService settings;
 
+  @Autowired
   public AiCaptureService(
       RiskStore store,
       AiAssessmentService assessments,
       ObjectProvider<PlatformTransactionManager> transactionManagers,
       AiOperationalStatusService health,
       AiAuditLogger audit,
+      AiSettingService settings,
       @Value("${ai.lifecycle.max-retries:3}") int maxRetries) {
     this.store = store;
     this.assessments = assessments;
     this.transactionManagers = transactionManagers;
     this.health = health;
     this.audit = audit;
+    this.settings = settings;
+    this.maxRetries = maxRetries;
+  }
+
+  public AiCaptureService(
+      RiskStore store, AiAssessmentService assessments,
+      ObjectProvider<PlatformTransactionManager> transactionManagers,
+      AiOperationalStatusService health, AiAuditLogger audit, int maxRetries) {
+    this.store = store;
+    this.assessments = assessments;
+    this.transactionManagers = transactionManagers;
+    this.health = health;
+    this.audit = audit;
+    this.settings = null;
     this.maxRetries = maxRetries;
   }
 
   public int reconcileAndProcess() {
+    AiEffectiveConfiguration configuration = settings == null ? null : settings.snapshot();
     long started = System.nanoTime();
     UUID job = startJob("CAPTURE");
     try {
@@ -57,7 +78,8 @@ public class AiCaptureService {
               where r.status='COMPLETED' and r.type='NORMAL' and o.requisition_id is null
               on conflict(requisition_id) do nothing
               """);
-      int processed = processBatch(100);
+      int processed = processBatch(configuration == null ? 100 : configuration.queueBatchSize(),
+          configuration == null ? maxRetries : configuration.maximumAttempts());
       var failedEvents =
           store
               .db()
@@ -73,7 +95,8 @@ public class AiCaptureService {
               Timestamp.from(now));
       String assessmentWarning = null;
       try {
-        var queued = assessments.processPending(now, 100);
+        var queued = assessments.processPending(now,
+            configuration == null ? 100 : configuration.queueBatchSize());
         var stale = assessments.refreshStale(now);
         long assessmentFailures = queued.failed() + stale.failed();
         if (assessmentFailures > 0)
@@ -124,6 +147,11 @@ public class AiCaptureService {
   }
 
   int processBatch(int limit) {
+    int attempts = settings == null ? maxRetries : settings.snapshot().maximumAttempts();
+    return processBatch(limit, attempts);
+  }
+
+  private int processBatch(int limit, int maximumAttempts) {
     var events =
         new TransactionTemplate(transactionManagers.getObject()).execute(
             status -> {
@@ -183,7 +211,7 @@ public class AiCaptureService {
         processed++;
       } catch (Exception error) {
         int attempts = ((Number) event.get("attempts")).intValue() + 1;
-        String status = attempts >= maxRetries ? "FAILED" : "PENDING";
+        String status = attempts >= maximumAttempts ? "FAILED" : "PENDING";
         store
             .db()
             .update(

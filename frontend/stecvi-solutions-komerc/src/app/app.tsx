@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./error_boundary";
 import { APP_ROUTES } from "./routes";
 
 const AiPage = lazy(() => import("../features/ai/pages/ai_page"));
+const AiManagementPage = lazy(() => import("../features/ai_management/pages/ai_management_page"));
 const CustomersPage = lazy(() => import("../features/customer/pages/customers_page"));
 const NewCustomerPage = lazy(() => import("../features/customer/pages/new_customer_page"));
 const HomePage = lazy(() => import("../features/dashboard/pages/home_page"));
@@ -53,6 +54,7 @@ export default function App() {
                         </Route>
                         <Route element={<ProtectedRoute />}>
                             <Route path={APP_ROUTES.ai} element={<AiPage />} />
+                            <Route path={APP_ROUTES.aiManagement} element={<AiManagementPage />} />
                             <Route path={APP_ROUTES.home} element={<HomePage />} />
                             <Route path={APP_ROUTES.customers} element={<CustomersPage />} />
                             <Route path={APP_ROUTES.newCustomer} element={<NewCustomerPage />} />

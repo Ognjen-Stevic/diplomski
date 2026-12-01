@@ -9,6 +9,7 @@ import { useSessionRequest } from "../../../shared/hooks/use_session_request";
 import { riskApi } from "../apis/risk_api";
 import { CustomerAiPanel } from "../../../shared/components/ai/customer_ai_panel";
 import { RiskBadge } from "../../../shared/components/ai/risk_badge";
+import { provenanceLabels, staleReasonLabels } from "../../../shared/components/ai/risk_metadata_labels";
 import { RiskOverview } from "../../../shared/components/ai/risk_overview";
 import { Pagination } from "../../../shared/components/pagination";
 
@@ -83,14 +84,19 @@ export default function AiPage() {
                     <span className="flex items-start justify-between gap-4">
                       <span className="min-w-0">
                         <span className="block truncate text-lg font-bold text-yale-blue">{a.customerName}</span>
-                        <span className="mt-2 block"><RiskBadge level={a.level} /></span>
+                        <span className="mt-2 block"><RiskBadge level={a.level} status={a.status} modelVersion={a.modelVersion} modelProvenance={a.modelProvenance} assessedAt={a.assessedAt} staleReasons={a.staleReasons} tooltipFocusable={false} /></span>
                       </span>
                       <ChevronRight className="mt-1 h-5 w-5 shrink-0 text-graphite/40 transition group-hover:translate-x-1 group-hover:text-stormy-teal" aria-hidden="true" />
                     </span>
                     <span className="mt-3 block text-sm text-graphite/65">
-                      Poslednja procena: {a.at ? new Date(a.at).toLocaleString("sr-Latn-RS") : "Nije izvršena"}
+                      Vreme procene: {a.assessedAt ? new Date(a.assessedAt).toLocaleString("sr-Latn-RS") : "Nije izvršena"}
                     </span>
-                    {a.stale && <span className="mt-1 block text-sm font-semibold text-amber-700">Potrebno osvežavanje procene</span>}
+                    <span className="mt-1 block text-sm text-graphite/65">
+                      Model procene: {a.modelVersion ?? "Podatak nije dostupan"} · {a.modelProvenance ? provenanceLabels[a.modelProvenance] : "Podatak nije dostupan"}
+                    </span>
+                    {a.stale && <span className="mt-1 block text-sm font-semibold text-amber-700">{a.staleReasons.map((reason) => staleReasonLabels[reason]).join(" · ") || "Potrebno osvežavanje procene"}</span>}
+                    {a.modelProvenance === "SYNTHETIC_DEMO" && <span className="mt-1 block text-sm font-semibold text-amber-700">Procena je napravljena demonstracionim modelom.</span>}
+                    {a.modelProvenance === "UNVERIFIED" && <span className="mt-1 block text-sm font-semibold text-amber-700">Poreklo modela nije potvrđeno.</span>}
                     <span className="mt-3 block text-sm text-graphite">{a.recommendation}</span>
                   </button>
                 </li>

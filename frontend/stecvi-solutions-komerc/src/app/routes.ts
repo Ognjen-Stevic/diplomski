@@ -1,5 +1,6 @@
 export const APP_ROUTES = {
     ai: "/ai-analitika",
+    aiManagement: "/ai-upravljanje",
     editCustomer: (id: number) => `/kupci/${id}/izmena`,
     editRequisition: (id: number) => `/trebovanja/${id}/izmena`,
     customerRequisitions: (id: number) => `/trebovanja/kupac/${id}`,

@@ -316,7 +316,7 @@ Putanje /api/ai/admin/train, /refresh, /models i /monitoring nemaju aktivne kont
 | **ai_lifecycle_lock** | Distribuirani training lease. |
 | **ai_capture_run** | Dokaz kontinuiteta capture-a. |
 | **ai_system_state** | Singleton health i monitoring stanje. |
-| **ai_schema_migration** | Evidencija AI verzije šeme; runtime ne pokreće migration alat. |
+| **ai_schema_migration** | Legacy evidencija AI verzija koju Flyway koristi samo za početni baseline; `flyway_schema_history` je zatim autoritativan. |
 
 ~~~mermaid
 erDiagram

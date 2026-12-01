@@ -13,4 +13,5 @@ public final class Permissions {
     public static final String EMPLOYEES_READ = "employees.read";
     public static final String FINANCE_READ = "finance.read";
     public static final String PRODUCTION_READ = "production.read";
+    public static final String AI_MANAGE = "ai.manage";
 }

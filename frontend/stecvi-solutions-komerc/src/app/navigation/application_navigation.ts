@@ -57,6 +57,14 @@ export const applicationNavigation = [
         roles: ["SALES_REP", "MANAGER", "CEO"],
     },
     {
+        id: "ai-management",
+        label: "Upravljanje AI modelima",
+        route: APP_ROUTES.aiManagement,
+        icon: BrainCircuit,
+        permission: PERMISSIONS.AI_MANAGE,
+        roles: ["CEO"],
+    },
+    {
         id: "team",
         label: "Moj tim",
         route: APP_ROUTES.team,

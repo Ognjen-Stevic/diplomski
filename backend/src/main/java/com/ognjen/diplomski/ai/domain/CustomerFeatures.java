@@ -56,8 +56,12 @@ public final class CustomerFeatures {
   }
 
   public static int label(Example snapshot, List<Order> orders) {
-    Instant end = snapshot.at().plus(60, ChronoUnit.DAYS);
-    var future = orders.stream().filter(o -> in(o, end, 60)).toList();
+    return label(snapshot, orders, 60);
+  }
+
+  public static int label(Example snapshot, List<Order> orders, int outcomeDays) {
+    Instant end = snapshot.at().plus(outcomeDays, ChronoUnit.DAYS);
+    var future = orders.stream().filter(o -> in(o, end, outcomeDays)).toList();
     return future.isEmpty()
         ? 2
         : future.stream().mapToDouble(Order::liters).sum() < snapshot.features().liters60() * 0.5

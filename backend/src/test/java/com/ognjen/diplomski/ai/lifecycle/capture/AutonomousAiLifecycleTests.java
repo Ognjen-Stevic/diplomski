@@ -91,16 +91,33 @@ class AutonomousAiLifecycleTests {
   }
 
   @Test
+  void dailySnapshotScheduleKeyPreventsDuplicateExecutionAcrossInstances() {
+    RiskStore store = mock(RiskStore.class);
+    JdbcTemplate db = mock(JdbcTemplate.class);
+    @SuppressWarnings("unchecked")
+    ObjectProvider<PlatformTransactionManager> transactions = mock(ObjectProvider.class);
+    when(store.db()).thenReturn(db);
+    when(db.update(contains("insert into ai_job_execution"), any(Object[].class))).thenReturn(0);
+    var service = new AiAssessmentService(store, mock(AiModelService.class), transactions,
+        mock(AiOperationalStatusService.class), mock(AiAuditLogger.class), 3);
+
+    service.maintainDailySnapshots(Instant.now(), "DAILY_SNAPSHOT:2026-11-30");
+
+    verify(db).update(contains("on conflict do nothing"), any(Object[].class));
+    verifyNoMoreInteractions(db);
+  }
+
+  @Test
   void noSnapshotsProducesNormalEligibilitySkip() {
     RiskStore store = mock(RiskStore.class);
     JdbcTemplate db = mock(JdbcTemplate.class);
     when(store.db()).thenReturn(db);
-    when(db.queryForObject(contains("ai_risk_snapshot"), eq(Long.class))).thenReturn(0L);
-    when(db.queryForObject(contains("ai_order_observation"), eq(Long.class))).thenReturn(0L);
-    when(db.query(contains("ai_capture_run"), any(org.springframework.jdbc.core.RowMapper.class)))
+    when(db.queryForObject(contains("ai_risk_snapshot"), eq(Long.class), any(Object[].class))).thenReturn(0L);
+    when(db.queryForObject(contains("ai_order_observation"), eq(Long.class), any(Object[].class))).thenReturn(0L);
+    when(db.query(contains("ai_capture_run"), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class)))
         .thenReturn(List.of());
-    when(store.orders(0, Long.MAX_VALUE)).thenReturn(List.of());
-    when(db.query(contains("ai_risk_snapshot order"), any(org.springframework.jdbc.core.RowMapper.class)))
+    when(store.orders(any(Instant.class), any(Instant.class), anyInt())).thenReturn(List.of());
+    when(db.query(contains("from ai_risk_snapshot where"), any(org.springframework.jdbc.core.RowMapper.class), any(Object[].class)))
         .thenReturn(List.of());
 
     var result = new AiTrainingEligibilityService(store, 3).check(Instant.now());

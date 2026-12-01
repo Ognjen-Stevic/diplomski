@@ -1,6 +1,4 @@
--- Explicit migration: psql -v ON_ERROR_STOP=1 -f db/migration/V001__customer_risk.sql
--- No automatic Hibernate schema update and no edits to existing business rows.
-BEGIN;
+-- Flyway-managed AI schema initialization. No existing business rows are modified.
 CREATE TABLE ai_schema_migration(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO ai_schema_migration(version) VALUES (1);
 CREATE TABLE ai_capture_run(at timestamptz PRIMARY KEY);
@@ -38,4 +36,3 @@ CREATE TABLE ai_risk_activity (
  FOREIGN KEY(customer_id,assessment_at) REFERENCES ai_risk_history(customer_id,at)
 );
 CREATE INDEX ai_activity_customer_date ON ai_risk_activity(customer_id, at DESC);
-COMMIT;

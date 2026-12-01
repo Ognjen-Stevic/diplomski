@@ -60,6 +60,11 @@ public class CustomerRiskService {
     return store.detail(u, id);
   }
 
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  public RiskHistoryPage history(AppUserPrincipal user, long id, int page, int size) {
+    return store.history(user, id, page, size);
+  }
+
   public Summary summary(AppUserPrincipal u, Long r, Long m) {
     return store.summary(u, r, m);
   }

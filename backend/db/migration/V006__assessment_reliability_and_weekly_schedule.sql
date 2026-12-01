@@ -1,5 +1,4 @@
 -- Durable assessment retries, categorized health state and unique weekly schedule slots.
-BEGIN;
 
 CREATE TABLE ai_assessment_work (
   customer_id bigint PRIMARY KEY REFERENCES customer(id) ON DELETE CASCADE,
@@ -48,4 +47,3 @@ SET assessment_error = CASE
     END;
 
 INSERT INTO ai_schema_migration(version) VALUES (6) ON CONFLICT DO NOTHING;
-COMMIT;

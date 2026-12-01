@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   detail: vi.fn(),
   activities: vi.fn(),
   activity: vi.fn(),
+  history: vi.fn(),
   summary: vi.fn(),
   list: vi.fn(),
 }));
@@ -36,6 +37,11 @@ const assessment = () => ({
   factors: [],
   recommendation: "Prikupite istoriju",
   stale: false,
+  staleReasons: [],
+  modelId: "11111111-1111-1111-1111-111111111111",
+  modelVersion: "V014",
+  modelProvenance: "PRODUCTION" as const,
+  assessedAt: "2026-10-23T12:00:00Z",
 });
 const listItem = (id: number) => ({
   customerId: id,
@@ -47,6 +53,7 @@ beforeEach(() => {
   state.auth = { user: { role: "SALES_REP" }, sessionId: {}, hasPermission:()=>true };
   state.detail.mockImplementation(async () => assessment());
   state.activities.mockResolvedValue([]);
+  state.history.mockResolvedValue({ content: [], total: 0, page: 0, size: 20 });
 });
 it("badges distinguish missing data from actual high risk", () => {
   render(
@@ -58,11 +65,17 @@ it("badges distinguish missing data from actual high risk", () => {
   expect(screen.getByText("Visok rizik")).toBeInTheDocument();
   expect(screen.getByText("Nedovoljno podataka")).toBeInTheDocument();
 });
-it("analysis hides internal status and model details", async () => {
+it("badge distinguishes an unavailable model from insufficient customer data", () => {
+  render(<RiskBadge level="INSUFFICIENT_DATA" status="MODEL_UNAVAILABLE" />);
+  expect(screen.getByText("AI model nije dostupan")).toBeInTheDocument();
+  expect(screen.queryByText("Nedovoljno podataka")).not.toBeInTheDocument();
+});
+it("analysis presents assessment model metadata without exposing internal status", async () => {
   render(<CustomerAiAnalysis customerId={1} />);
-  await screen.findByText(/Procena:/);
+  await screen.findByText("Model procene");
   expect(screen.queryByText(/MODEL_UNAVAILABLE/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/Model:/)).not.toBeInTheDocument();
+  expect(screen.getAllByText("V014").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("Produkcioni model").length).toBeGreaterThan(0);
   expect(screen.queryByText(/\d+%/)).not.toBeInTheDocument();
 });
 it("analysis explains model unavailability without exposing an internal status code", async () => {
@@ -92,9 +105,35 @@ it("late customer results cannot replace another customer", async () => {
   );
   const view = render(<CustomerAiAnalysis customerId={1} />);
   view.rerender(<CustomerAiAnalysis customerId={2} />);
-  await screen.findByText(/Procena:/);
+  await screen.findByText("Vreme procene");
   await act(async () => finish({ ...assessment(), recommendation: "OLD_CUSTOMER" }));
   expect(screen.queryByText(/OLD_CUSTOMER/)).not.toBeInTheDocument();
+});
+it("analysis shows paginated history, provenance warning, and cross-page model transitions", async () => {
+  state.history.mockResolvedValue({
+    content: [{
+      at: "2026-10-20T12:00:00Z",
+      assessedAt: "2026-10-20T12:00:00Z",
+      level: "HIGH",
+      modelId: "22222222-2222-2222-2222-222222222222",
+      modelVersion: "V003",
+      modelProvenance: "UNVERIFIED",
+      modelChanged: true,
+    }],
+    total: 21,
+    page: 0,
+    size: 20,
+  });
+  render(<CustomerAiAnalysis customerId={1} />);
+  expect(await screen.findByText("Istorija AI procena")).toBeInTheDocument();
+  expect(await screen.findByText("Promena modela")).toBeInTheDocument();
+  expect(screen.getByText("Poreklo modela ove procene nije potvrđeno.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Sledeća stranica" }));
+  await waitFor(() => expect(state.history).toHaveBeenLastCalledWith(1, 1, expect.any(AbortSignal)));
+});
+it("risk badge exposes assessment metadata and stale reasons to assistive technology", () => {
+  render(<RiskBadge level="HIGH" modelVersion="V004" modelProvenance="SYNTHETIC_DEMO" assessedAt="2026-10-23T12:00:00Z" staleReasons={["PREVIOUS_MODEL"]} />);
+  expect(screen.getByLabelText(/Model procene: V004/)).toHaveAccessibleDescription(/Procena je izvršena prethodnom verzijom modela/);
 });
 it("session changes discard unsaved activities", async () => {
   const view = render(<CustomerAiAnalysis customerId={1} />);

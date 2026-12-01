@@ -111,7 +111,19 @@ class CustomerRiskServiceCatalogTests {
   }
 
   private static RiskListItem risk(long customerId, Level level) {
-    return new RiskListItem(customerId, "Customer " + customerId, level, null, "", false);
+    return new RiskListItem(
+        customerId,
+        "Customer " + customerId,
+        level,
+        "ASSESSED",
+        null,
+        "",
+        false,
+        List.of(),
+        null,
+        null,
+        null,
+        null);
   }
 
   private static Customer customer(

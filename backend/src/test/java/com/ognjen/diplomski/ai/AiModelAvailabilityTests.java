@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 import com.ognjen.diplomski.ai.lifecycle.model.AiModelService;
+import com.ognjen.diplomski.ai.lifecycle.training.AiEvaluationManifestService;
 import com.ognjen.diplomski.ai.model.DecisionTreeArtifactCodec;
 import com.ognjen.diplomski.ai.model.DecisionTreeModel;
 import com.ognjen.diplomski.ai.persistence.RiskStore;
@@ -39,6 +40,27 @@ class AiModelAvailabilityTests {
 
     assertFalse(availability.usable());
     assertTrue(availability.unavailableReason().contains("checksum"));
+  }
+
+  @Test
+  void registryArtifactLoadingUsesChecksumSchemaAndAllowlist() throws Exception {
+    var candidate = DecisionTreeModel.train(examples(), Instant.parse("2026-06-01T00:00:00Z"));
+    byte[] artifact = DecisionTreeModel.save(candidate.tree());
+    RiskStore store = mock(RiskStore.class);
+    JdbcTemplate db = mock(JdbcTemplate.class);
+    when(store.db()).thenReturn(db);
+    Map<String,Object> row = new HashMap<>();
+    row.put("artifact",artifact); row.put("sha256",DecisionTreeArtifactCodec.sha256(artifact));
+    row.put("schema_version",1);
+    when(db.queryForList(anyString(),any(Object[].class))).thenReturn(List.of(row));
+    @SuppressWarnings("unchecked") ObjectProvider<PlatformTransactionManager> transactions = mock(ObjectProvider.class);
+    var service = new AiModelService(store,transactions);
+
+    assertEquals(DecisionTreeModel.predict(candidate.tree(),DecisionTreeRiskTests.features(2)),
+        DecisionTreeModel.predict(service.loadTrusted(UUID.randomUUID()),DecisionTreeRiskTests.features(2)));
+
+    row.put("sha256","invalid");
+    assertThrows(IllegalStateException.class,() -> service.loadTrusted(UUID.randomUUID()));
   }
 
   @Test
@@ -84,11 +106,16 @@ class AiModelAvailabilityTests {
         .availability();
     when(db.query(eq("select version from ai_model where active=true"), any(ResultSetExtractor.class)))
         .thenReturn(incumbentId);
-    when(db.queryForObject(
-            eq("select model_version from ai_model where version=?"),
-            eq(String.class),
-            eq(candidateId)))
-        .thenReturn("V004");
+    byte[] artifact = DecisionTreeModel.save(candidate.tree());
+    Map<String,Object> candidateRow = new HashMap<>();
+    candidateRow.put("version",candidateId); candidateRow.put("model_version","V004");
+    candidateRow.put("eligible",true); candidateRow.put("schema_version",1);
+    candidateRow.put("artifact",artifact); candidateRow.put("sha256",DecisionTreeArtifactCodec.sha256(artifact));
+    candidateRow.put("feature_schema_version",1);
+    candidateRow.put("outcome_semantics",AiEvaluationManifestService.OUTCOME_SEMANTICS);
+    when(db.queryForList(contains("feature_schema_version"),eq(candidateId)))
+        .thenReturn(List.of(candidateRow));
+    when(db.update(contains("promotion_decision='PROMOTED'"), any(Object[].class))).thenReturn(1);
     when(db.update(contains("update ai_model set active=true"), any(Object[].class))).thenReturn(1);
 
     var promotion =
@@ -107,8 +134,33 @@ class AiModelAvailabilityTests {
     verify(db)
         .update(
             contains("insert into ai_model_activation"),
-            eq(incumbentId),
-            eq(candidateId));
+            eq(candidateId), eq("V004"), eq(incumbentId), anyString(), isNull(),
+            eq("AUTOMATIC_PROMOTION"));
+    verify(db).update(contains("'ASSESSMENT_REFRESH','QUEUED'"),any(Object[].class));
+    verify(db).update(contains("'MODEL_ACTIVATED'"),any(Object[].class));
+  }
+
+  @Test
+  void concurrentActiveModelChangePreventsManualSwitchBeforeAnyFlagsChange() {
+    RiskStore store = mock(RiskStore.class);
+    JdbcTemplate db = mock(JdbcTemplate.class);
+    when(store.db()).thenReturn(db);
+    @SuppressWarnings("unchecked") ObjectProvider<PlatformTransactionManager> providers = mock(ObjectProvider.class);
+    PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    when(providers.getObject()).thenReturn(transactions);
+    when(transactions.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
+    UUID original = UUID.randomUUID(), changed = UUID.randomUUID(), target = UUID.randomUUID();
+    when(db.query(eq("select version from ai_model where active=true"),any(ResultSetExtractor.class)))
+        .thenReturn(original,changed);
+    AiModelService service = new AiModelService(store,providers);
+
+    var error = assertThrows(org.springframework.web.server.ResponseStatusException.class,
+        () -> service.activateManual(target,7L,"Kontrolisana promena",UUID.randomUUID()));
+
+    assertEquals(409,error.getStatusCode().value());
+    assertTrue(error.getReason().contains("ACTIVE_MODEL_CHANGED"));
+    verify(db,never()).update(eq("update ai_model set active=false where active=true"));
+    verify(db,never()).update(contains("insert into ai_model_activation"),any(Object[].class));
   }
 
   private static Fixture fixture(String provenance, byte[] artifact, String sha256) {

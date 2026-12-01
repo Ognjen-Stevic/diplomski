@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** Maintains current AI health without treating expected skips or model rejections as failures. */
@@ -31,18 +32,38 @@ public class AiOperationalStatusService {
   private final boolean schedulingEnabled;
   private final Duration heartbeatTolerance;
   private final AiAuditLogger audit;
+  private final AiIssueService issues;
+  private final AiSettingService settings;
 
+  @Autowired
   public AiOperationalStatusService(
       RiskStore store,
       AiModelService models,
       AiAuditLogger audit,
+      AiIssueService issues,
+      AiSettingService settings,
       @Value("${ai.lifecycle.scheduling.enabled:true}") boolean schedulingEnabled,
       @Value("${ai.lifecycle.capture-delay-ms:60000}") long captureDelayMs) {
     this.store = store;
     this.models = models;
     this.audit = audit;
+    this.issues = issues;
+    this.settings = settings;
     this.schedulingEnabled = schedulingEnabled;
     this.heartbeatTolerance = Duration.ofMillis(Math.max(180_000L, captureDelayMs * 3 + 30_000L));
+  }
+
+  public AiOperationalStatusService(
+      RiskStore store, AiModelService models, AiAuditLogger audit, AiIssueService issues,
+      boolean schedulingEnabled, long captureDelayMs) {
+    this.store = store;
+    this.models = models;
+    this.audit = audit;
+    this.issues = issues;
+    this.settings = null;
+    this.schedulingEnabled = schedulingEnabled;
+    this.heartbeatTolerance = Duration.ofMillis(Math.max(180_000L,
+        captureDelayMs * 3 + 30_000L));
   }
 
   public void heartbeat() {
@@ -60,6 +81,7 @@ public class AiOperationalStatusService {
                 + area.column
                 + "=?,updated_at=now() where singleton",
             message);
+    issues.record(area.name(), message);
     refresh();
   }
 
@@ -83,6 +105,7 @@ public class AiOperationalStatusService {
             "update ai_system_state set "
                 + area.column
                 + "=null,updated_at=now() where singleton");
+    issues.resolve(area.name());
     refresh();
   }
 
@@ -98,8 +121,11 @@ public class AiOperationalStatusService {
     if (!schedulingEnabled) problem = "AI_SCHEDULER_DISABLED";
     else {
       Object heartbeat = state.get("scheduler_heartbeat_at");
+      Duration tolerance = settings == null ? heartbeatTolerance
+          : Duration.ofMillis(Math.max(180_000L,
+              settings.snapshot().captureInterval().toMillis() * 3 + 30_000L));
       if (heartbeat == null
-          || toInstant(heartbeat).isBefore(Instant.now().minus(heartbeatTolerance)))
+          || toInstant(heartbeat).isBefore(Instant.now().minus(tolerance)))
         problem = "AI_SCHEDULER_HEARTBEAT_MISSING";
     }
     if (!availability.usable())

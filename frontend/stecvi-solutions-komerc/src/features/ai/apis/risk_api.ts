@@ -1,5 +1,5 @@
 import { apiRequest } from "../../../app/api/http_client";
-import type { Activity, ActivityInput, Assessment, RiskBatchItem, RiskPage, Summary } from "../types/risk_types";
+import type { Activity, ActivityInput, Assessment, RiskBatchItem, RiskHistoryPage, RiskPage, Summary } from "../types/risk_types";
 
 const paged = (query: string) => {
   const parameters = new URLSearchParams(query);
@@ -14,6 +14,8 @@ export const riskApi = {
     apiRequest<Summary>(`/api/ai/summary?${query}`, { signal }),
   detail: (id: number, signal: AbortSignal) =>
     apiRequest<Assessment>(`/api/ai/customers/${id}/risk`, { signal }),
+  history: (id: number, page: number, signal: AbortSignal) =>
+    apiRequest<RiskHistoryPage>(`/api/ai/customers/${id}/risk/history?page=${page}&size=20`, { signal }),
   batch: (ids: number[], signal: AbortSignal) =>
     apiRequest<RiskBatchItem[]>("/api/ai/customers/risks/batch", {
       method: "POST",

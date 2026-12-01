@@ -16,6 +16,7 @@ export const PERMISSIONS = {
   EMPLOYEES_READ: "employees.read",
   FINANCE_READ: "finance.read",
   PRODUCTION_READ: "production.read",
+  AI_MANAGE: "ai.manage",
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

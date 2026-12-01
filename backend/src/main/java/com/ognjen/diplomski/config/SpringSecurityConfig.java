@@ -63,7 +63,10 @@ public class SpringSecurityConfig {
                         .requestMatchers("/api/auth/login", "/error", "/api/health", "/products/**").permitAll()
                         .requestMatchers("/api/auth/me").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/alerts").authenticated()
-                        .requestMatchers("/api/ai/admin/**").hasRole("CEO")
+                        .requestMatchers("/api/ai/admin/**").access(
+                                org.springframework.security.authorization.AuthorizationManagers.allOf(
+                                        org.springframework.security.authorization.AuthorityAuthorizationManager.hasRole("CEO"),
+                                        org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority(AI_MANAGE)))
                         .requestMatchers("/api/ai/**").access(org.springframework.security.authorization.AuthorizationManagers.allOf(
                                 org.springframework.security.authorization.AuthorityAuthorizationManager.hasAnyRole("SALES_REP", "MANAGER", "CEO"),
                                 org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority(CUSTOMERS_READ)))

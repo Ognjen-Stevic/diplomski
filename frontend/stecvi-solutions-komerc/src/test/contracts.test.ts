@@ -29,6 +29,11 @@ it("AI risk pagination always requests twenty customers", async () => {
  const parameters = new URLSearchParams(String(calls.json.mock.calls[0][0]).split("?")[1]);
  expect(parameters.get("risk")).toBe("HIGH");expect(parameters.get("page")).toBe("2");expect(parameters.get("size")).toBe("20");
 });
+it("AI assessment history requests one bounded page", async () => {
+ calls.json.mockResolvedValue({content:[],total:0,page:1,size:20});
+ await riskApi.history(7,1,new AbortController().signal);
+ expect(calls.json.mock.calls[0][0]).toBe("/api/ai/customers/7/risk/history?page=1&size=20");
+});
 it("customer pagination defaults to twenty-four customers", async () => {
  calls.json.mockResolvedValue({content:[],totalElements:0,totalPages:0,page:0,size:24});
  await customerApi.findAll();

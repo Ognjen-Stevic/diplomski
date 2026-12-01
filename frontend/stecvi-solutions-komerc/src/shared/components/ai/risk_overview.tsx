@@ -42,12 +42,13 @@ export function RiskOverview({ salesRepId, managerId }: RiskOverviewProps) {
       {query.error && <p role="alert">{query.error} <button onClick={query.reload}>Pokušaj ponovo</button></p>}
       {query.data && (
         <>
-          <div className="my-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+          <div className="my-4 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
             <Metric label="Ukupno kupaca" value={query.data.total} />
             <Metric label="Visok rizik" value={query.data.distribution.HIGH ?? 0} />
             <Metric label="Srednji rizik" value={query.data.distribution.MEDIUM ?? 0} />
             <Metric label="Nizak rizik" value={query.data.distribution.LOW ?? 0} />
             <Metric label="Nedovoljno podataka" value={query.data.distribution.INSUFFICIENT_DATA ?? 0} />
+            <Metric label="AI model nije dostupan" value={query.data.distribution.MODEL_UNAVAILABLE ?? 0} />
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Metric
